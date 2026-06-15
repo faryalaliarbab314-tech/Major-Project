@@ -2,6 +2,10 @@ const Listing = require("../models/listing.js");
 
 const ExpressError = require("../utils/ExpressError.js");
 const { listingSchema } = require("../schema.js");
+
+module.exports.redirectToListings = (req, res) => {
+  res.redirect("/listings");
+};
 module.exports.index = async (req, res) => {
   let allListings = await Listing.find({});
   res.render("listings/index.ejs", { allListings });
@@ -12,9 +16,6 @@ module.exports.index2 = async (req, res) => {
   res.render("listings/indexcpy.ejs", { allListings });
 };
 
-module.exports.redirectToListings = (req, res) => {
-  res.redirect("/listings");
-};
 module.exports.renderNewForm = (req, res) => {
   console.log(req.user);
   res.render("listings/new.ejs");
