@@ -3,9 +3,6 @@ const Listing = require("../models/listing.js");
 const ExpressError = require("../utils/ExpressError.js");
 const { listingSchema } = require("../schema.js");
 
-module.exports.redirectToListings = (req, res) => {
-  res.redirect("/listings");
-};
 module.exports.index = async (req, res) => {
   let allListings = await Listing.find({});
   res.render("listings/index.ejs", { allListings });
