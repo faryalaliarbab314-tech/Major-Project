@@ -9,6 +9,8 @@ const { isLoggedIn, isOwner } = require("../middleware.js");
 
 const listingContoller = require("../controllers/listing.js");
 
+router.get("/", listingController.redirectToListings);
+
 router
   .route("/")
   .get(wrapAsync(listingContoller.index))

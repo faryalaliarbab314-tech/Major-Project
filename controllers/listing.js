@@ -12,6 +12,9 @@ module.exports.index2 = async (req, res) => {
   res.render("listings/indexcpy.ejs", { allListings });
 };
 
+module.exports.redirectToListings = (req, res) => {
+  res.redirect("/listings");
+};
 module.exports.renderNewForm = (req, res) => {
   console.log(req.user);
   res.render("listings/new.ejs");
