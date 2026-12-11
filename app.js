@@ -1,6 +1,13 @@
-if (process.env.NODE_ENV != "production") {
+
+// Load environment variables locally
+if (process.env.NODE_ENV !== "production") {
   require("dotenv").config();
 }
+
+// ===============================
+// IMPORTS
+// ===============================
+
 const express = require("express");
 const app = express();
 const mongoose = require("mongoose");
@@ -8,10 +15,13 @@ const path = require("path");
 
 const methodOverride = require("method-override");
 const ejsMate = require("ejs-mate");
+
 const ExpressError = require("./utils/ExpressError.js");
+
 const session = require("express-session");
-const { MongoStore } = require("connect-mongo");
+const MongoStore = require("connect-mongo");
 const flash = require("connect-flash");
+
 const passport = require("passport");
 const LocalStrategy = require("passport-local");
 const User = require("./models/user.js");
@@ -20,103 +30,202 @@ const listingRouter = require("./routes/listing.js");
 const reviewRouter = require("./routes/review.js");
 const userRouter = require("./routes/user.js");
 
+// ===============================
+// ENVIRONMENT VARIABLES
+// ===============================
+
 const dbUrl = process.env.ATLASDB_URL;
-async function main() {
-  await mongoose.connect(dbUrl);
+const sessionSecret = process.env.SECRET;
+
+if (!dbUrl) {
+  throw new Error("ATLASDB_URL is missing");
 }
-main()
-  .then((res) => {
-    console.log("connected to mongodb");
-  })
-  .catch((err) => {
-    console.log(err);
-  });
+
+if (!sessionSecret) {
+  throw new Error("SECRET is missing");
+}
+
+// ===============================
+// DATABASE CONNECTION
+// ===============================
+
+let dbConnectionPromise;
+
+async function connectDB() {
+  if (mongoose.connection.readyState === 1) {
+    return;
+  }
+
+  if (!dbConnectionPromise) {
+    dbConnectionPromise = mongoose.connect(dbUrl).catch((err) => {
+      dbConnectionPromise = null;
+      throw err;
+    });
+  }
+
+  await dbConnectionPromise;
+  console.log("Connected to MongoDB");
+}
+
+// Ensure database is connected before handling requests
+app.use((req, res, next) => {
+  connectDB()
+    .then(() => next())
+    .catch(next);
+});
+
+// ===============================
+// APP CONFIGURATION
+// ===============================
 
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
-// This middleware parses incoming requests with urlencoded payloads
+
+app.set("trust proxy", 1);
+
+app.engine("ejs", ejsMate);
+
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
+
 app.use(methodOverride("_method"));
-app.engine("ejs", ejsMate);
-app.use(express.static(path.join(__dirname, "/public")));
 
-app.listen(8080, () => {
-  console.log("serving is listening to port 8080");
-});
+app.use(express.static(path.join(__dirname, "public")));
 
-const store = new MongoStore({
+// ===============================
+// SESSION STORE
+// ===============================
+
+const store = MongoStore.create({
   mongoUrl: dbUrl,
   crypto: {
-    secret: process.env.SECRET,
+    secret: sessionSecret,
   },
   touchAfter: 24 * 3600,
 });
 
 store.on("error", (err) => {
-  console.log("ERROR in MONGO SESSION STORE", err);
+  console.error("MongoDB Session Store Error:", err);
 });
+
+// ===============================
+// SESSION CONFIGURATION
+// ===============================
+
 const sessionOptions = {
-  store,
-  secret: process.env.SECRET,
+  store: store,
+  secret: sessionSecret,
   resave: false,
-  saveUninitialized: true,
+  saveUninitialized: false,
+
   cookie: {
-    expires: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     maxAge: 7 * 24 * 60 * 60 * 1000,
     httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
   },
 };
 
-// app.get("/trending", (req,res)=>{});
+// ===============================
+// MIDDLEWARE
+// ===============================
 
 app.use(session(sessionOptions));
+
 app.use(flash());
+
+// Diagnostic middleware
+app.use((req, res, next) => {
+  console.log("Flash middleware:", typeof req.flash);
+
+  next();
+});
+
+// ===============================
+// PASSPORT AUTHENTICATION
+// ===============================
 
 app.use(passport.initialize());
 app.use(passport.session());
+
 passport.use(new LocalStrategy(User.authenticate()));
 
 passport.serializeUser(User.serializeUser());
 passport.deserializeUser(User.deserializeUser());
 
+// ===============================
+// GLOBAL RESPONSE LOCALS
+// ===============================
+
 app.use((req, res, next) => {
   res.locals.success = req.flash("success");
   res.locals.error = req.flash("error");
-  res.locals.currUser = req.user;
+  res.locals.currUser = req.user || null;
 
   next();
 });
 
-// app.get("/demouser", async (req, res) => {
-//   let fakeUser = new User({
-//     email: "student@gamil.com",
-//     username: "delta-student",
-//   });
-
-//   let registeredUser = await User.register(fakeUser, "helloworld");
-//   res.send(registeredUser);
-// });
+// ===============================
+// ROUTES
+// ===============================
 
 app.get("/", (req, res) => {
   res.redirect("/listings");
 });
+
 app.use("/listings", listingRouter);
+
 app.use("/listings/:id/reviews", reviewRouter);
+
 app.use("/", userRouter);
 
-app.all(/(.*)/, (req, res, next) => {
+// ===============================
+// 404 ERROR HANDLER
+// ===============================
+
+app.use((req, res, next) => {
   next(new ExpressError(404, "Page Not Found!"));
 });
-app.use((err, req, res, next) => {
-  let { statusCode = 500, message = "Something went wrong" } = err;
 
-  // Explicitly supply the layout dependencies so boilerplate/flash don't crash
+// ===============================
+// GLOBAL ERROR HANDLER
+// ===============================
+
+app.use((err, req, res, next) => {
+  const {
+    statusCode = 500,
+    message = "Something went wrong",
+  } = err;
+
+  console.error("Application Error:", err);
+
+  // Do not call req.flash() here.
+  // An earlier middleware may have failed
+  // before connect-flash was initialized.
+
   res.status(statusCode).render("error.ejs", {
     message,
-    success: req.flash("success") || [],
-    error: req.flash("error") || [],
+    success: [],
+    error: [message],
     currUser: req.user || null,
   });
 });
-// Triggering a fresh authenticated deployment test
+
+// ===============================
+// SERVER START
+// ===============================
+
+// Vercel handles the server itself.
+// Listen locally only when running outside Vercel.
+
+if (!process.env.VERCEL) {
+  const PORT = process.env.PORT || 8080;
+
+  app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+}
+
+// Export Express application for Vercel
+module.exports = app;
