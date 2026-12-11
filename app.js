@@ -1,7 +1,15 @@
 
+// --------------------------------------------------
+// 1. ENVIRONMENT CONFIGURATION
+// --------------------------------------------------
+
 if (process.env.NODE_ENV !== "production") {
     require("dotenv").config();
 }
+
+// --------------------------------------------------
+// 2. IMPORTS
+// --------------------------------------------------
 
 const express = require("express");
 const mongoose = require("mongoose");
@@ -23,10 +31,14 @@ const listingRouter = require("./routes/listing.js");
 const reviewRouter = require("./routes/review.js");
 const userRouter = require("./routes/user.js");
 
+// --------------------------------------------------
+// 3. EXPRESS APP
+// --------------------------------------------------
+
 const app = express();
 
 // --------------------------------------------------
-// 1. ENVIRONMENT VARIABLES
+// 4. ENVIRONMENT VARIABLES
 // --------------------------------------------------
 
 const dbUrl = process.env.ATLASDB_URL;
@@ -41,7 +53,7 @@ if (!secret) {
 }
 
 // --------------------------------------------------
-// 2. DATABASE CONNECTION
+// 5. DATABASE CONNECTION
 // --------------------------------------------------
 
 const dbConnection = mongoose.connect(dbUrl);
@@ -51,10 +63,10 @@ dbConnection
         console.log("MongoDB connected successfully.");
     })
     .catch((err) => {
-        console.error("MongoDB connection error:", err);
+        console.error("MongoDB connection failed:", err);
     });
 
-// Ensure the database is connected before handling requests.
+// Wait for database connection before processing requests.
 app.use(async (req, res, next) => {
     try {
         await dbConnection;
@@ -65,7 +77,7 @@ app.use(async (req, res, next) => {
 });
 
 // --------------------------------------------------
-// 3. APP CONFIGURATION
+// 6. APP CONFIGURATION
 // --------------------------------------------------
 
 app.set("view engine", "ejs");
@@ -83,7 +95,7 @@ app.use(methodOverride("_method"));
 app.use(express.static(path.join(__dirname, "public")));
 
 // --------------------------------------------------
-// 4. SESSION STORE
+// 7. SESSION STORE
 // --------------------------------------------------
 
 const store = MongoStore.create({
@@ -91,11 +103,11 @@ const store = MongoStore.create({
     crypto: {
         secret: secret
     },
-    touchAfter: 24 * 3600
+    touchAfter: 24 * 60 * 60
 });
 
 store.on("error", (err) => {
-    console.error("MongoDB session store error:", err);
+    console.error("Session store error:", err);
 });
 
 const sessionOptions = {
@@ -103,6 +115,7 @@ const sessionOptions = {
     secret: secret,
     resave: false,
     saveUninitialized: false,
+
     cookie: {
         expires: Date.now() + 7 * 24 * 60 * 60 * 1000,
         maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -115,13 +128,13 @@ const sessionOptions = {
 app.use(session(sessionOptions));
 
 // --------------------------------------------------
-// 5. FLASH MESSAGES
+// 8. FLASH MESSAGES
 // --------------------------------------------------
 
 app.use(flash());
 
 // --------------------------------------------------
-// 6. PASSPORT AUTHENTICATION
+// 9. PASSPORT AUTHENTICATION
 // --------------------------------------------------
 
 app.use(passport.initialize());
@@ -133,7 +146,7 @@ passport.serializeUser(User.serializeUser());
 passport.deserializeUser(User.deserializeUser());
 
 // --------------------------------------------------
-// 7. GLOBAL TEMPLATE VARIABLES
+// 10. GLOBAL TEMPLATE VARIABLES
 // --------------------------------------------------
 
 app.use((req, res, next) => {
@@ -145,7 +158,7 @@ app.use((req, res, next) => {
 });
 
 // --------------------------------------------------
-// 8. ROUTES
+// 11. APPLICATION ROUTES
 // --------------------------------------------------
 
 app.use("/listings", listingRouter);
@@ -155,18 +168,23 @@ app.use("/listings/:id/reviews", reviewRouter);
 app.use("/", userRouter);
 
 // --------------------------------------------------
-// 9. PAGE NOT FOUND
+// 12. 404 HANDLER
+// Express 5 compatible wildcard handling
 // --------------------------------------------------
 
-app.all("*", (req, res, next) => {
+app.use((req, res, next) => {
     next(new ExpressError(404, "Page Not Found"));
 });
 
 // --------------------------------------------------
-// 10. GLOBAL ERROR HANDLER
+// 13. GLOBAL ERROR HANDLER
 // --------------------------------------------------
 
 app.use((err, req, res, next) => {
+    if (res.headersSent) {
+        return next(err);
+    }
+
     const statusCode = err.statusCode || 500;
     const message = err.message || "Something went wrong.";
 
@@ -176,7 +194,7 @@ app.use((err, req, res, next) => {
 });
 
 // --------------------------------------------------
-// 11. LOCAL SERVER
+// 14. LOCAL DEVELOPMENT SERVER
 // --------------------------------------------------
 
 if (!process.env.VERCEL) {
@@ -188,7 +206,7 @@ if (!process.env.VERCEL) {
 }
 
 // --------------------------------------------------
-// 12. EXPORT APP FOR VERCEL
+// 15. EXPORT FOR VERCEL
 // --------------------------------------------------
 
 module.exports = app;
