@@ -1,32 +1,22 @@
 
-/* ==========================================
-   1. ENVIRONMENT CONFIGURATION
-========================================== */
-
 if (process.env.NODE_ENV !== "production") {
-  require("dotenv").config();
+    require("dotenv").config();
 }
-
-/* ==========================================
-   2. IMPORTS
-========================================== */
 
 const express = require("express");
 const mongoose = require("mongoose");
 const path = require("path");
-
 const methodOverride = require("method-override");
 const ejsMate = require("ejs-mate");
 
-const ExpressError = require("./utils/ExpressError.js");
-
 const session = require("express-session");
-const MongoStore = require("connect-mongo");
+const { MongoStore } = require("connect-mongo");
 const flash = require("connect-flash");
 
 const passport = require("passport");
 const LocalStrategy = require("passport-local").Strategy;
 
+const ExpressError = require("./utils/ExpressError.js");
 const User = require("./models/user.js");
 
 const listingRouter = require("./routes/listing.js");
@@ -35,53 +25,48 @@ const userRouter = require("./routes/user.js");
 
 const app = express();
 
-/* ==========================================
-   3. ENVIRONMENT VARIABLES
-========================================== */
+// --------------------------------------------------
+// 1. ENVIRONMENT VARIABLES
+// --------------------------------------------------
 
 const dbUrl = process.env.ATLASDB_URL;
-const sessionSecret = process.env.SECRET;
+const secret = process.env.SECRET;
 
 if (!dbUrl) {
-  throw new Error("ATLASDB_URL is missing");
+    throw new Error("ATLASDB_URL is missing.");
 }
 
-if (!sessionSecret) {
-  throw new Error("SECRET is missing");
+if (!secret) {
+    throw new Error("SECRET is missing.");
 }
 
-/* ==========================================
-   4. DATABASE CONNECTION
-========================================== */
+// --------------------------------------------------
+// 2. DATABASE CONNECTION
+// --------------------------------------------------
 
-let dbConnectionPromise;
+const dbConnection = mongoose.connect(dbUrl);
 
-async function connectDB() {
-  if (mongoose.connection.readyState === 1) {
-    return;
-  }
-
-  if (!dbConnectionPromise) {
-    dbConnectionPromise = mongoose.connect(dbUrl).catch((err) => {
-      dbConnectionPromise = null;
-      throw err;
+dbConnection
+    .then(() => {
+        console.log("MongoDB connected successfully.");
+    })
+    .catch((err) => {
+        console.error("MongoDB connection error:", err);
     });
-  }
 
-  await dbConnectionPromise;
-}
-
-mongoose.connection.on("connected", () => {
-  console.log("MongoDB connected successfully");
+// Ensure the database is connected before handling requests.
+app.use(async (req, res, next) => {
+    try {
+        await dbConnection;
+        next();
+    } catch (err) {
+        next(err);
+    }
 });
 
-mongoose.connection.on("error", (err) => {
-  console.error("MongoDB connection error:", err);
-});
-
-/* ==========================================
-   5. EXPRESS CONFIGURATION
-========================================== */
+// --------------------------------------------------
+// 3. APP CONFIGURATION
+// --------------------------------------------------
 
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
@@ -97,116 +82,71 @@ app.use(methodOverride("_method"));
 
 app.use(express.static(path.join(__dirname, "public")));
 
-/* ==========================================
-   6. DATABASE MIDDLEWARE
-========================================== */
-
-app.use(async (req, res, next) => {
-  try {
-    await connectDB();
-    next();
-  } catch (err) {
-    next(err);
-  }
-});
-
-/* ==========================================
-   7. MONGODB SESSION STORE
-========================================== */
+// --------------------------------------------------
+// 4. SESSION STORE
+// --------------------------------------------------
 
 const store = MongoStore.create({
-  mongoUrl: dbUrl,
-
-  crypto: {
-    secret: sessionSecret,
-  },
-
-  touchAfter: 24 * 3600,
+    mongoUrl: dbUrl,
+    crypto: {
+        secret: secret
+    },
+    touchAfter: 24 * 3600
 });
 
 store.on("error", (err) => {
-  console.error("MongoDB session store error:", err);
+    console.error("MongoDB session store error:", err);
 });
 
-/* ==========================================
-   8. SESSION CONFIGURATION
-========================================== */
-
 const sessionOptions = {
-  store,
-
-  secret: sessionSecret,
-
-  resave: false,
-
-  saveUninitialized: false,
-
-  cookie: {
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-
-    httpOnly: true,
-
-    secure: process.env.NODE_ENV === "production",
-
-    sameSite: "lax",
-  },
+    store: store,
+    secret: secret,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+        expires: Date.now() + 7 * 24 * 60 * 60 * 1000,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production"
+    }
 };
 
 app.use(session(sessionOptions));
 
-/* ==========================================
-   9. FLASH MIDDLEWARE
-========================================== */
+// --------------------------------------------------
+// 5. FLASH MESSAGES
+// --------------------------------------------------
 
 app.use(flash());
 
-app.use((req, res, next) => {
-  if (typeof req.flash !== "function") {
-    return next(
-      new Error("Connect-flash middleware was not initialized")
-    );
-  }
-
-  next();
-});
-
-/* ==========================================
-   10. PASSPORT AUTHENTICATION
-========================================== */
+// --------------------------------------------------
+// 6. PASSPORT AUTHENTICATION
+// --------------------------------------------------
 
 app.use(passport.initialize());
-
 app.use(passport.session());
 
-passport.use(
-  new LocalStrategy(User.authenticate())
-);
+passport.use(new LocalStrategy(User.authenticate()));
 
 passport.serializeUser(User.serializeUser());
-
 passport.deserializeUser(User.deserializeUser());
 
-/* ==========================================
-   11. GLOBAL RESPONSE LOCALS
-========================================== */
+// --------------------------------------------------
+// 7. GLOBAL TEMPLATE VARIABLES
+// --------------------------------------------------
 
 app.use((req, res, next) => {
-  res.locals.success = req.flash("success");
+    res.locals.success = req.flash("success");
+    res.locals.error = req.flash("error");
+    res.locals.currUser = req.user;
 
-  res.locals.error = req.flash("error");
-
-  res.locals.currUser = req.user || null;
-
-  next();
+    next();
 });
 
-/* ==========================================
-   12. APPLICATION ROUTES
-========================================== */
-
-app.get("/", (req, res) => {
-  res.redirect("/listings");
-});
+// --------------------------------------------------
+// 8. ROUTES
+// --------------------------------------------------
 
 app.use("/listings", listingRouter);
 
@@ -214,54 +154,41 @@ app.use("/listings/:id/reviews", reviewRouter);
 
 app.use("/", userRouter);
 
-/* ==========================================
-   13. 404 ERROR HANDLER
-========================================== */
+// --------------------------------------------------
+// 9. PAGE NOT FOUND
+// --------------------------------------------------
 
-app.use((req, res, next) => {
-  next(new ExpressError(404, "Page Not Found!"));
+app.all("*", (req, res, next) => {
+    next(new ExpressError(404, "Page Not Found"));
 });
 
-/* ==========================================
-   14. GLOBAL ERROR HANDLER
-========================================== */
+// --------------------------------------------------
+// 10. GLOBAL ERROR HANDLER
+// --------------------------------------------------
 
 app.use((err, req, res, next) => {
-  const {
-    statusCode = 500,
-    message = "Something went wrong",
-  } = err;
+    const statusCode = err.statusCode || 500;
+    const message = err.message || "Something went wrong.";
 
-  console.error("Application Error:", err);
+    console.error("Application error:", err);
 
-  if (res.headersSent) {
-    return next(err);
-  }
-
-  res.status(statusCode).render("error.ejs", {
-    message,
-
-    success: [],
-
-    error: [message],
-
-    currUser: req.user || null,
-  });
+    res.status(statusCode).send(message);
 });
 
-/* ==========================================
-   15. LOCAL SERVER / VERCEL EXPORT
-========================================== */
-
-// Start a local server when running locally.
-// Vercel handles the serverless request handling.
+// --------------------------------------------------
+// 11. LOCAL SERVER
+// --------------------------------------------------
 
 if (!process.env.VERCEL) {
-  const PORT = process.env.PORT || 8080;
+    const PORT = process.env.PORT || 8080;
 
-  app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
-  });
+    app.listen(PORT, () => {
+        console.log(`Server running on port ${PORT}`);
+    });
 }
+
+// --------------------------------------------------
+// 12. EXPORT APP FOR VERCEL
+// --------------------------------------------------
 
 module.exports = app;
