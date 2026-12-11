@@ -1,4 +1,5 @@
 const Listing = require("../models/listing.js");
+const { geocodingClient } = require("../cloudConfig.js");
 
 const ExpressError = require("../utils/ExpressError.js");
 const { listingSchema } = require("../schema.js");
